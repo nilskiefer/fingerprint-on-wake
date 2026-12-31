@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
-import {AuthPromptStatus} from 'resource:///org/gnome/shell/gdm/authPrompt.js';
+import {AuthPrompt, AuthPromptStatus} from 'resource:///org/gnome/shell/gdm/authPrompt.js';
 import {getLoginManager} from 'resource:///org/gnome/shell/misc/loginManager.js';
 import {TransientSignalHolder} from 'resource:///org/gnome/shell/misc/signalTracker.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+const DISPLAY_CONFIG = 'org.gnome.Mutter.DisplayConfig';
+const DISPLAY_ON = 0;
+
 export default class FingerprintOnWake extends Extension {
     enable() {
         const shield = Main.screenShield;
-        if (!shield?._shortLightbox || !shield._longLightbox)
+        if (typeof shield?.connectObject !== 'function')
             return;
 
         this._signals = new TransientSignalHolder(this);
@@ -21,10 +26,23 @@ export default class FingerprintOnWake extends Extension {
             'wake-up-screen', queue,
             this._signals);
 
-        // Manual and idle blanking can end without a wake-up-screen signal.
-        for (const overlay of [shield._shortLightbox, shield._longLightbox])
-            overlay.connectObject('notify::visible', queue, this._signals);
-        queue();
+        const display = new Gio.DBusProxy({
+            g_connection: Gio.DBus.session,
+            g_name: DISPLAY_CONFIG,
+            g_object_path: '/org/gnome/Mutter/DisplayConfig',
+            g_interface_name: DISPLAY_CONFIG,
+            g_flags: Gio.DBusProxyFlags.DO_NOT_AUTO_START,
+        });
+        this._display = display;
+        display.init_async(GLib.PRIORITY_DEFAULT, null).then(() => {
+            if (this._display !== display)
+                return;
+            display.connectObject('g-properties-changed', (_proxy, changed) => {
+                if (changed.lookup_value('PowerSaveMode', null))
+                    queue();
+            }, this._signals);
+            queue();
+        }).catch(error => console.warn('Fingerprint on Wake: display unavailable', error));
     }
 
     _queuePrompt(shield) {
@@ -35,27 +53,40 @@ export default class FingerprintOnWake extends Extension {
             this._pending = 0;
             if (Main.sessionMode.currentMode === 'unlock-dialog' &&
                 shield.locked && shield.lockScreenShown &&
-                !shield._shortLightbox.visible && !shield._longLightbox.visible &&
+                this._display?.get_cached_property('PowerSaveMode')?.unpack() === DISPLAY_ON &&
                 !getLoginManager().preparingForSleep &&
-                !Main.timeLimitsManager.shouldLockSession)
-                this._startBehindClock(shield._dialog);
+                Main.timeLimitsManager?.shouldLockSession === false)
+                this._startBehindClock(shield);
             return GLib.SOURCE_REMOVE;
         });
     }
 
-    _startBehindClock(dialog) {
+    _startBehindClock(shield) {
+        // GNOME 51 has no public hook for starting verification behind the clock.
+        const dialog = shield?._dialog;
         const box = dialog?._promptBox;
-        if (!box || box.visible || !dialog._clock || dialog._activePage !== dialog._clock ||
-            typeof dialog._ensureAuthPrompt !== 'function')
+        if (!(dialog instanceof St.Widget) || !(box instanceof St.Widget) || box.visible ||
+            typeof dialog._ensureAuthPrompt !== 'function' ||
+            dialog._ensureAuthPrompt.length !== 0)
             return;
 
-        if (dialog._authPrompt &&
-            dialog._authPrompt.verificationStatus !== AuthPromptStatus.NOT_VERIFYING)
+        const current = box.get_first_child();
+        if (current && (!(current instanceof AuthPrompt) ||
+            current.verificationStatus !== AuthPromptStatus.NOT_VERIFYING))
             return;
 
-        dialog._ensureAuthPrompt();
-        if (dialog._authPrompt && !this._guard)
-            this._keepClockFocus(dialog, box, dialog._authPrompt);
+        try {
+            dialog._ensureAuthPrompt();
+            const prompt = box.get_first_child();
+            if (prompt instanceof AuthPrompt && !box.visible && !this._guard)
+                this._keepClockFocus(dialog, box, prompt);
+        } catch (error) {
+            const focus = global.stage.key_focus;
+            if (!box.visible && focus && box.contains(focus))
+                dialog.grab_key_focus();
+            this.disable();
+            console.warn('Fingerprint on Wake: incompatible unlock dialog', error);
+        }
     }
 
     _keepClockFocus(dialog, box, prompt) {
@@ -92,6 +123,7 @@ export default class FingerprintOnWake extends Extension {
         this._guard = null;
         this._signals?.destroy();
         this._signals = null;
+        this._display = null;
         if (this._pending)
             GLib.Source.remove(this._pending);
         this._pending = 0;

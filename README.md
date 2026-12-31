@@ -26,13 +26,14 @@ To remove it, run `gnome-extensions uninstall fingerprint-on-wake@nilskiefer.git
 
 ## How it works
 
-In `unlock-dialog` mode, the extension calls `_ensureAuthPrompt()` as GNOME
-would at the start of a swipe. Focus stays on the clock until you open the
+The extension checks Mutter's `PowerSaveMode` when the screen wakes.
+In `unlock-dialog` mode it calls `_ensureAuthPrompt()` as GNOME would at
+the start of a swipe. Focus stays on the clock until you open the
 password prompt. Open it to see errors if the reader times out.
 
 GNOME handles authentication, retries and password requirements. The extension
-never reads keystrokes, passwords or fingerprints. It uses private Shell APIs,
-so updates can break it. [Report an issue](https://github.com/nilskiefer/fingerprint-on-wake/issues)
+never reads keystrokes, passwords or fingerprints. If the display state is unknown
+or the private prompt hook is missing, use the normal unlock prompt. [Report an issue](https://github.com/nilskiefer/fingerprint-on-wake/issues)
 with your Shell version and how you locked the screen.
 
 ## Build and check

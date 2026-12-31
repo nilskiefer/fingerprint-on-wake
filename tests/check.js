@@ -37,20 +37,29 @@ export default class Test extends FingerprintOnWake {
     }
 
     run() {
+        const mode = this._display?.get_cached_property('PowerSaveMode');
+        check(mode?.get_type_string() === 'i', 'Mutter reports display power state');
         const dialog = new UnlockDialog(Main.uiGroup);
+        const shield = {_dialog: dialog};
         dialog.show();
         dialog.grab_key_focus();
         const verifier = new Verifier();
         this._startBehindClock({});
         check(!this._guard, 'missing Shell widgets leave the lock screen alone');
+        const ensure = dialog._ensureAuthPrompt;
+        let called = false;
+        dialog._ensureAuthPrompt = function (newParameter) { called = true; };
+        this._startBehindClock(shield);
+        check(!called, 'changed prompt signature is skipped');
+        dialog._ensureAuthPrompt = ensure;
         const create = AuthPrompt.prototype._createUserVerifier;
         try {
             AuthPrompt.prototype._createUserVerifier = () => verifier;
-            this._startBehindClock(dialog);
+            this._startBehindClock(shield);
             check(this._guard && verifier.starts === 1, 'focus handlers attached');
             dialog._maybeDestroyAuthPrompt();
             check(!this._guard, 'destroying the hidden prompt releases focus handlers');
-            this._startBehindClock(dialog);
+            this._startBehindClock(shield);
         } finally {
             AuthPrompt.prototype._createUserVerifier = create;
         }
@@ -62,10 +71,10 @@ export default class Test extends FingerprintOnWake {
             serviceName: 'gdm-password', question: 'Password:', secret: true, answerHandler() {},
         });
         check(global.stage.key_focus === dialog, 'hidden input cannot take focus');
-        this._startBehindClock(dialog);
+        this._startBehindClock(shield);
         check(verifier.starts === 2, 'repeated wake leaves active verification alone');
         dialog.cancel();
-        this._startBehindClock(dialog);
+        this._startBehindClock(shield);
         check(verifier.starts === 3, 'wake after cancellation starts a new check');
 
         dialog._keyController = {get_key: () => [0, 97, 0, 'a']};
@@ -77,13 +86,22 @@ export default class Test extends FingerprintOnWake {
         check(prompt._entry.text === 'a' && prompt._entry.contains(global.stage.key_focus),
             'first character entered once and focus returned to the field');
         check(!this._guard, 'focus handlers released');
+        this._startBehindClock(shield);
+        check(!this._guard && verifier.starts === 3, 'visible prompt stays untouched');
         dialog.destroy();
 
+        this._queuePrompt({locked: false});
+        check(!this._pending, 'unlocked session ignores wake');
         this._queuePrompt({locked: true});
         const pending = this._pending;
         this._queuePrompt({locked: true});
         check(this._pending === pending, 'simultaneous wake signals share one callback');
-        this.disable();
+        const changed = new UnlockDialog(Main.uiGroup);
+        changed._ensureAuthPrompt = () => { throw new Error('test API change'); };
+        this._startBehindClock({_dialog: changed});
+        check(!this._signals && !this._guard && !this._display,
+            'unexpected Shell error disconnects the extension');
+        changed.destroy();
         check(pending && !GLib.MainContext.default().find_source_by_id(pending),
             'disable cancels pending wake');
     }
