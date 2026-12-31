@@ -37,6 +37,10 @@ with your Shell version and how you locked the screen.
 
 ## Build and check
 
+Run `./tests/run.sh` on GNOME Shell 51 with `dbus-run-session` installed.
+It starts a temporary headless session and tests the real lock-screen widgets
+with a simulated verifier. It doesn't use your fingerprint reader.
+
 Run from the repository root with `gnome-extensions` and
 [Shexli](https://pypi.org/project/shexli/) installed.
 
