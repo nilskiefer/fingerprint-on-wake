@@ -1,0 +1,8 @@
+{
+  "uuid": "fingerprint-on-wake@nilskiefer.github.io",
+  "name": "Fingerprint on Wake",
+  "description": "Unlock from the clock screen with an enrolled finger. When the lock screen wakes, the extension starts the usual verification in the background. Click or type to enter a password.\n\nRequires working fingerprint unlock. The display must be awake. This extension uses unlock-dialog mode to start verification while the clock is visible.",
+  "shell-version": ["51"],
+  "session-modes": ["user", "unlock-dialog"],
+  "url": "https://github.com/nilskiefer/fingerprint-on-wake"
+}
